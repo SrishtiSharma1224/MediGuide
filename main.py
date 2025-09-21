@@ -1,0 +1,193 @@
+# Fixed Flask App (main.py)
+from flask import Flask, request, render_template, jsonify
+from flask_cors import CORS
+import numpy as np
+import pandas as pd
+import pickle
+import os
+
+# Setup the config of app
+app = Flask(__name__)
+CORS(app)  # Enable CORS (configure appropriately for production)
+
+
+# load database dataset===================================
+sym_des = pd.read_csv("./symtoms_df.csv")
+precautions = pd.read_csv("./precautions_df.csv")
+workout = pd.read_csv("./workout_df.csv")
+description = pd.read_csv("./description.csv")
+medications = pd.read_csv('./medications.csv')
+diets = pd.read_csv("./diets.csv")
+
+
+# load model===========================================
+try:
+    with open('./svc.pkl', 'rb') as model_file:
+        svc = pickle.load(model_file)
+except FileNotFoundError:
+    print("Error: svc.pkl model file not found!")
+    svc = None
+except Exception as e:
+    print(f"Error loading model: {e}")
+    svc = None
+
+
+#============================================================
+# custom and helping functions
+#==========================helper functions================
+def helper(dis):
+    # Get disease description
+    desc = description[description['Disease'] == dis]['Description']
+    desc = desc.iloc[0] if not desc.empty else "No description available"
+
+    # Get precautions
+    pre = precautions[precautions['Disease'] == dis][['Precaution_1', 'Precaution_2', 'Precaution_3', 'Precaution_4']]
+    if not pre.empty:
+        pre_list = []
+        for col in ['Precaution_1', 'Precaution_2', 'Precaution_3', 'Precaution_4']:
+            if not pd.isna(pre[col].iloc[0]) and pre[col].iloc[0] != 'nan':
+                pre_list.append(pre[col].iloc[0])
+        if not pre_list:
+            pre_list = ["No precautions available"]
+    else:
+        pre_list = ["No precautions available"]
+
+    # Get medications
+    med = medications[medications['Disease'] == dis]['Medication']
+    med_list = med.tolist() if not med.empty else ["No medication information available"]
+
+    # Get diet recommendations
+    die = diets[diets['Disease'] == dis]['Diet']
+    die_list = die.tolist() if not die.empty else ["No diet recommendations available"]
+
+    # Get workout recommendations
+    wrkout = workout[workout['disease'] == dis]['workout'].values
+    wrkout_list = [wrkout[0]] if len(wrkout) > 0 else ["No workout recommendation available"]
+
+    return desc, pre_list, med_list, die_list, wrkout_list
+
+symptoms_dict = {'itching': 0, 'skin_rash': 1, 'nodal_skin_eruptions': 2, 'continuous_sneezing': 3, 'shivering': 4, 'chills': 5, 'joint_pain': 6, 'stomach_pain': 7, 'acidity': 8, 'ulcers_on_tongue': 9, 'muscle_wasting': 10, 'vomiting': 11, 'burning_micturition': 12, 'spotting_ urination': 13, 'fatigue': 14, 'weight_gain': 15, 'anxiety': 16, 'cold_hands_and_feets': 17, 'mood_swings': 18, 'weight_loss': 19, 'restlessness': 20, 'lethargy': 21, 'patches_in_throat': 22, 'irregular_sugar_level': 23, 'cough': 24, 'high_fever': 25, 'sunken_eyes': 26, 'breathlessness': 27, 'sweating': 28, 'dehydration': 29, 'indigestion': 30, 'headache': 31, 'yellowish_skin': 32, 'dark_urine': 33, 'nausea': 34, 'loss_of_appetite': 35, 'pain_behind_the_eyes': 36, 'back_pain': 37, 'constipation': 38, 'abdominal_pain': 39, 'diarrhoea': 40, 'mild_fever': 41, 'yellow_urine': 42, 'yellowing_of_eyes': 43, 'acute_liver_failure': 44, 'fluid_overload': 45, 'swelling_of_stomach': 46, 'swelled_lymph_nodes': 47, 'malaise': 48, 'blurred_and_distorted_vision': 49, 'phlegm': 50, 'throat_irritation': 51, 'redness_of_eyes': 52, 'sinus_pressure': 53, 'runny_nose': 54, 'congestion': 55, 'chest_pain': 56, 'weakness_in_limbs': 57, 'fast_heart_rate': 58, 'pain_during_bowel_movements': 59, 'pain_in_anal_region': 60, 'bloody_stool': 61, 'irritation_in_anus': 62, 'neck_pain': 63, 'dizziness': 64, 'cramps': 65, 'bruising': 66, 'obesity': 67, 'swollen_legs': 68, 'swollen_blood_vessels': 69, 'puffy_face_and_eyes': 70, 'enlarged_thyroid': 71, 'brittle_nails': 72, 'swollen_extremeties': 73, 'excessive_hunger': 74, 'extra_marital_contacts': 75, 'drying_and_tingling_lips': 76, 'slurred_speech': 77, 'knee_pain': 78, 'hip_joint_pain': 79, 'muscle_weakness': 80, 'stiff_neck': 81, 'swelling_joints': 82, 'movement_stiffness': 83, 'spinning_movements': 84, 'loss_of_balance': 85, 'unsteadiness': 86, 'weakness_of_one_body_side': 87, 'loss_of_smell': 88, 'bladder_discomfort': 89, 'foul_smell_of urine': 90, 'continuous_feel_of_urine': 91, 'passage_of_gases': 92, 'internal_itching': 93, 'toxic_look_(typhos)': 94, 'depression': 95, 'irritability': 96, 'muscle_pain': 97, 'altered_sensorium': 98, 'red_spots_over_body': 99, 'belly_pain': 100, 'abnormal_menstruation': 101, 'dischromic _patches': 102, 'watering_from_eyes': 103, 'increased_appetite': 104, 'polyuria': 105, 'family_history': 106, 'mucoid_sputum': 107, 'rusty_sputum': 108, 'lack_of_concentration': 109, 'visual_disturbances': 110, 'receiving_blood_transfusion': 111, 'receiving_unsterile_injections': 112, 'coma': 113, 'stomach_bleeding': 114, 'distention_of_abdomen': 115, 'history_of_alcohol_consumption': 116, 'fluid_overload.1': 117, 'blood_in_sputum': 118, 'prominent_veins_on_calf': 119, 'palpitations': 120, 'painful_walking': 121, 'pus_filled_pimples': 122, 'blackheads': 123, 'scurring': 124, 'skin_peeling': 125, 'silver_like_dusting': 126, 'small_dents_in_nails': 127, 'inflammatory_nails': 128, 'blister': 129, 'red_sore_around_nose': 130, 'yellow_crust_ooze': 131}
+diseases_list = {15: 'Fungal infection', 4: 'Allergy', 16: 'GERD', 9: 'Chronic cholestasis', 14: 'Drug Reaction', 33: 'Peptic ulcer diseae', 1: 'AIDS', 12: 'Diabetes ', 17: 'Gastroenteritis', 6: 'Bronchial Asthma', 23: 'Hypertension ', 30: 'Migraine', 7: 'Cervical spondylosis', 32: 'Paralysis (brain hemorrhage)', 28: 'Jaundice', 29: 'Malaria', 8: 'Chicken pox', 11: 'Dengue', 37: 'Typhoid', 40: 'hepatitis A', 19: 'Hepatitis B', 20: 'Hepatitis C', 21: 'Hepatitis D', 22: 'Hepatitis E', 3: 'Alcoholic hepatitis', 36: 'Tuberculosis', 10: 'Common Cold', 34: 'Pneumonia', 13: 'Dimorphic hemmorhoids(piles)', 18: 'Heart attack', 39: 'Varicose veins', 26: 'Hypothyroidism', 24: 'Hyperthyroidism', 25: 'Hypoglycemia', 31: 'Osteoarthristis', 5: 'Arthritis', 0: '(vertigo) Paroymsal  Positional Vertigo', 2: 'Acne', 38: 'Urinary tract infection', 35: 'Psoriasis', 27: 'Impetigo'}
+
+# Model Prediction function
+def get_predicted_value(patient_symptoms):
+    if not patient_symptoms:
+        return "No symptoms provided"
+        
+    input_vector = np.zeros(len(symptoms_dict))
+    valid_symptoms = []
+    
+    for item in patient_symptoms:
+        if item in symptoms_dict:  # Ensure symptom exists
+            input_vector[symptoms_dict[item]] = 1
+            valid_symptoms.append(item)
+        else:
+            print(f"Warning: '{item}' not found in symptoms dictionary.")
+    
+    if not valid_symptoms:
+        return "No valid symptoms provided"
+        
+    if svc is not None:
+        prediction = svc.predict([input_vector])[0]
+        return diseases_list.get(prediction, "Unknown Disease")
+    else:
+        return "Model not loaded properly"
+
+
+# creating routes========================================
+
+@app.route("/", methods=["GET"])
+def index():
+    return render_template("index.html")
+
+# api route of the predict
+@app.route('/api/predict', methods=['POST'])
+def predict():
+    data = request.get_json()
+
+    if not data or 'symptoms' not in data:
+        return jsonify({'error': 'Missing "symptoms" in request body'}), 400
+
+    symptoms = data['symptoms']
+
+    # Validate: symptoms must be a list with at least one item
+    if not isinstance(symptoms, list) or len(symptoms) == 0:
+        return jsonify({'error': 'Symptoms must be a non-empty list'}), 400
+
+    # Clean the symptom strings
+    user_symptoms = [s.strip().lower() for s in symptoms if isinstance(s, str) and s.strip()]
+    print(f"Processed symptoms: {user_symptoms}")
+
+    if not user_symptoms:
+        return jsonify({'message': 'No valid symptoms provided'}), 400
+
+    predicted_disease = get_predicted_value(user_symptoms)
+    print(f"Predicted disease: {predicted_disease}")
+
+    if predicted_disease in ["No symptoms provided", "No valid symptoms provided", "Model not loaded properly", "Unknown Disease"]:
+        return jsonify({'message': f"Result: {predicted_disease}. Please check your symptoms and try again."}), 200
+
+    # Get detailed info from helper
+    dis_des, my_precautions, medications, my_diet, workout = helper(predicted_disease)
+
+    response = {
+        'predicted_disease': predicted_disease,
+        'description': dis_des,
+        'precautions': my_precautions,
+        'medications': medications,
+        'diet': my_diet,
+        'workout': workout
+    }
+
+    return jsonify(response), 200
+
+
+# Define a route for the home page
+@app.route('/predict', methods=['GET', 'POST'])
+def home():
+    if request.method == 'POST':
+        symptoms = request.form.get('symptoms')
+        print(f"Received symptoms: {symptoms}")
+        
+        if not symptoms or symptoms == "Symptoms":
+            message = "Please either write symptoms or you have written misspelled symptoms"
+            return render_template('index.html', message=message)
+        else:
+            # Split the user's input into a list of symptoms (assuming they are comma-separated)
+            user_symptoms = [s.strip() for s in symptoms.split(',')]
+            # Remove any extra characters, if any
+            user_symptoms = [symptom.strip("[]' ") for symptom in user_symptoms]
+            
+            print(f"Processed symptoms: {user_symptoms}")
+            
+            predicted_disease = get_predicted_value(user_symptoms)
+            print(f"Predicted disease: {predicted_disease}")
+            
+            # Only get details if a disease was predicted
+            if predicted_disease not in ["No symptoms provided", "No valid symptoms provided", "Model not loaded properly", "Unknown Disease"]:
+                dis_des, my_precautions, medications, my_diet, workout = helper(predicted_disease)
+                
+                print(f"Description: {dis_des}")
+                print(f"Precautions: {my_precautions}")
+                print(f"Medications: {medications}")
+                print(f"Diet: {my_diet}")
+                print(f"Workout: {workout}")
+                
+                return render_template('index.html', 
+                                    predicted_disease=predicted_disease, 
+                                    dis_des=dis_des,
+                                    my_precautions=my_precautions, 
+                                    medications=medications, 
+                                    my_diet=my_diet,
+                                    workout=workout)
+            else:
+                message = f"Result: {predicted_disease}. Please check your symptoms and try again."
+                return render_template('index.html', message=message)
+
+    return render_template('index.html')
+
+
+if __name__ == '__main__':
+    port = int(os.environ.get("PORT", 5000))
+    debug_mode = os.environ.get("FLASK_DEBUG", "false").lower() == "true"
+    app.run(host="0.0.0.0", port=port, debug=debug_mode, use_reloader=True)
